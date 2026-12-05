@@ -35,6 +35,8 @@ struct RallyClipApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("New Match…") { welcomeSeen = true; model.chooseImport(folder: false) }.keyboardShortcut("n")
                 Button("Import Consecutive Clips…") { welcomeSeen = true; model.chooseImport(folder: true) }
+                Button("批量导入视频…") { welcomeSeen = true; model.chooseImport(folder: false, batch: true) }
+                    .keyboardShortcut("i", modifiers: [.command, .shift])
             }
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") {
@@ -64,10 +66,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     private func canQuit() -> Bool {
-        if model?.busy == true {
-            let alert = NSAlert(); alert.messageText = "Quit and cancel analysis?"
-            alert.informativeText = "The current analysis will stop. Saved matches remain available."
-            alert.addButton(withTitle: "Quit"); alert.addButton(withTitle: "Keep Analyzing")
+        if model?.busy == true || model?.batchExporter.isRunning == true {
+            let alert = NSAlert()
+            alert.messageText = "退出 RallyClip？"
+            alert.informativeText = "正在处理和等待中的任务会取消，已保存的比赛和已导出的视频会保留。"
+            alert.addButton(withTitle: "退出")
+            alert.addButton(withTitle: "继续处理")
             if alert.runModal() != .alertFirstButtonReturn { return false }
         }
         return model?.canNavigate?() != false
@@ -78,7 +82,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if !closingApproved && !canQuit() { return .terminateCancel }
-        model?.stop(); return .terminateNow
+        model?.stop()
+        if let exporter = model?.batchExporter, exporter.isRunning {
+            Task {
+                await exporter.waitUntilFinished()
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
+        return .terminateNow
     }
 }
 

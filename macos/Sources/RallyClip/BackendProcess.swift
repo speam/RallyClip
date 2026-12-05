@@ -42,6 +42,7 @@ final class BackendProcess {
         env["RALLYCLIP_OUTPUT_DIR"] = root.appendingPathComponent("output_videos").path
         env["RALLYCLIP_CSV_DIR"] = root.appendingPathComponent("output_csvs").path
         env["RALLYCLIP_LOG_DIR"] = root.appendingPathComponent("logs").path
+        env["ORT_DISABLE_TELEMETRY"] = "1"
         env["PYTHONUNBUFFERED"] = "1"
         child.environment = env
         let log = root.appendingPathComponent("native-backend.log")

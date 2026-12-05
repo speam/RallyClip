@@ -20,10 +20,14 @@ struct ContentView: View {
                 }.padding(20)
                 Menu {
                     Button("Choose a Video…") { app.chooseImport(folder: false) }
+                        .disabled(app.busy)
                     Button("Choose Consecutive Clips…") { app.chooseImport(folder: true) }
+                        .disabled(app.busy)
+                    Button("批量导入视频…") { app.chooseImport(folder: false, batch: true) }
+                        .disabled(app.importing)
                 } label: { Label("New Match", systemImage: "plus").frame(maxWidth: .infinity).padding(.vertical, 6) }
                     .menuStyle(.borderlessButton).padding(10).background(.tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 10))
-                    .padding(.horizontal, 16).disabled(app.busy || app.starting).accessibilityIdentifier("newMatch")
+                    .padding(.horizontal, 16).disabled(app.backend == nil || app.starting).accessibilityIdentifier("newMatch")
                 HStack(spacing: 8) {
                     TextField("Search matches", text: $app.search).textFieldStyle(.roundedBorder)
                     Menu {
@@ -56,6 +60,7 @@ struct ContentView: View {
                     }
                 }.listStyle(.sidebar)
                 if app.busy || app.job != nil { AnalysisCard().padding(14) }
+                BatchExportCard(exporter: app.batchExporter).padding(.horizontal, 14)
                 HStack {
                     Image(systemName: "lock.shield"); Text("Local processing"); Spacer()
                 }.font(.caption).foregroundStyle(.secondary).padding(18)
@@ -68,6 +73,7 @@ struct ContentView: View {
             } else { welcome }
         }
         .toolbar {
+            ToolbarItem { BatchExportButton(matches: ordered, backend: app.backend, exporter: app.batchExporter) }
             ToolbarItem { Button { Task { do { try await app.reload() } catch { app.error = error.localizedDescription } } } label: { Label("Refresh Library", systemImage: "arrow.clockwise") } }
         }
         .alert("RallyClip", isPresented: Binding(get: { app.error != nil }, set: { if !$0 { app.error = nil } })) {
@@ -89,6 +95,8 @@ struct ContentView: View {
                 Button { app.chooseImport(folder: true) } label: { Label("Camera Folder", systemImage: "folder").padding(7) }
                     .buttonStyle(.bordered)
             }.disabled(app.busy || app.backend == nil)
+            Button { app.chooseImport(folder: false, batch: true) } label: { Label("批量导入视频", systemImage: "film.stack") }
+                .disabled(app.importing || app.backend == nil).accessibilityIdentifier("importMultipleVideos")
             Text("Saved analyses appear in the sidebar.").font(.callout).foregroundStyle(.secondary).padding(.top, 12)
         }.padding(40).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -103,6 +111,7 @@ struct AnalysisCard: View {
                 Spacer()
                 if !app.busy { Button { app.job = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain) }
             }
+            if let item = app.currentAnalysis { Text(item.name).font(.subheadline).lineLimit(1) }
             if app.importing { ProgressView(); Text("Checking footage…").font(.caption) }
             else if let job = app.job {
                 ProgressView(value: job.progress)
@@ -110,7 +119,32 @@ struct AnalysisCard: View {
                     .font(.caption).foregroundStyle(.secondary)
                 if let eta = job.eta_seconds, eta > 0, app.busy { Text("About \(formatTime(eta)) remaining").font(.caption).foregroundStyle(.secondary) }
             } else { ProgressView() }
-            if app.busy { Button("Cancel Analysis", role: .cancel) { app.cancel() }.font(.caption) }
+            if let problem = app.analysisSyncError {
+                Text("正在重新读取分析进度…").font(.caption).help(problem)
+            }
+            if app.importing || app.currentAnalysis != nil {
+                Button(app.cancelRequested ? "正在取消…" : "取消当前分析", role: .cancel) { app.cancel() }
+                    .disabled(app.cancelRequested).font(.caption)
+            }
+            if !app.pendingAnalyses.isEmpty {
+                HStack {
+                    Text("等待中 · \(app.pendingAnalyses.count)")
+                    Spacer()
+                    Button("清空等待") { app.clearPendingAnalyses() }
+                }.font(.caption)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(app.pendingAnalyses) { item in
+                            HStack {
+                                Text(item.name).lineLimit(1)
+                                Spacer()
+                                Button { app.removePendingAnalysis(item.id) } label: { Image(systemName: "xmark") }
+                                    .buttonStyle(.plain).accessibilityLabel("移除 \(item.name)")
+                            }
+                        }
+                    }.font(.caption)
+                }.frame(height: min(100, CGFloat(app.pendingAnalyses.count) * 20))
+            }
         }.padding(14).background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
     }
     func stageLabel(_ stage: String) -> String {
